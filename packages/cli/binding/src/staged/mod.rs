@@ -59,6 +59,16 @@ pub struct StagedRule {
     pub dynamic: bool,
 }
 
+impl StagedRule {
+    /// Name the rule in an error about one of its globs. A lint-staged rule is its glob.
+    fn explain(&self, error: ResolveError) -> ResolveError {
+        if self.files.is_empty() {
+            return error;
+        }
+        ResolveError::Custom(format!("✖ Rule `{}`: {error}", self.label))
+    }
+}
+
 #[napi(object, object_from_js = false)]
 pub struct StagedRuleRequest {
     pub index: u32,
@@ -241,7 +251,8 @@ fn run_options(cwd: std::path::PathBuf, flags: StagedFlags, colors: bool) -> Run
         max_arg_length: flags.max_arg_length.map(|length| length as usize),
         relative: flags.relative.unwrap_or(false),
         // `--fail-on-changes` keeps the task fixes in the working tree unless `--revert`.
-        revert: flags.revert.unwrap_or(!fail_on_changes) && stash,
+        // `--check` never does.
+        revert: flags.revert.unwrap_or(check || !fail_on_changes) && stash,
         stash,
         verbose: flags.verbose.unwrap_or(false),
         // lint-staged tells tasks whether to print colors.
@@ -285,7 +296,7 @@ impl CommandResolver for JsRulesResolver {
             } else {
                 FilePatterns::list(&rule.files)
             };
-            let matched = ctx.matching_files(&patterns)?;
+            let matched = ctx.matching_files(&patterns).map_err(|error| rule.explain(error))?;
             if matched.is_empty() {
                 continue;
             }
@@ -315,7 +326,9 @@ impl CommandResolver for JsRulesResolver {
                 task.access = if fixes { Access::Writes } else { Access::Reads };
             }
             if !rule.inputs.is_empty() {
-                task.inputs = Some(Inputs::new(ctx.repo_root, ctx.cwd, rule.inputs.clone())?);
+                let inputs = Inputs::new(ctx.repo_root, ctx.cwd, rule.inputs.clone())
+                    .map_err(|error| rule.explain(error))?;
+                task.inputs = Some(inputs);
             }
             tasks.push(task);
         }
@@ -434,6 +447,13 @@ mod tests {
         let options = mapped(StagedFlags { check: Some(true), ..StagedFlags::default() });
         assert!(options.fail_on_changes);
         assert!(options.fail_on_staged_changes);
+        assert!(options.revert);
+
+        let options = mapped(StagedFlags {
+            check: Some(true),
+            fail_on_changes: Some(true),
+            ..StagedFlags::default()
+        });
         assert!(options.revert);
     }
 

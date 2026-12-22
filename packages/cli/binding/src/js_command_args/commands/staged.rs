@@ -42,7 +42,7 @@ struct StagedCliArgs {
     #[arg(
         long,
         action = ArgAction::SetTrue,
-        help = "Run the check command of each rule instead of fix, and fail when a file changes"
+        help = "Run the check command of each rule instead of fix, and fail when tasks modify tracked files"
     )]
     check: bool,
 

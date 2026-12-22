@@ -40,6 +40,8 @@ interface TaskFunctionContext {
 interface TaskFunction {
   title: string;
   task: (filepaths: ReadonlyArray<string>, context: TaskFunctionContext) => void | Promise<void>;
+  /** A rule with `files` takes the task as its `fix` or `check`. */
+  files?: never;
 }
 
 /** What a rule runs. */
@@ -51,7 +53,7 @@ export interface NamedStagedRule {
    * A glob or a list of globs for the staged files that the rule handles. A `!` at the start of
    * an entry in a list excludes files.
    */
-  files: string | Array<string>;
+  files: string | ReadonlyArray<string>;
   /** Changes the matched files. Rules with `fix` that match the same file take turns. */
   fix?: StagedTask;
   /**
@@ -68,9 +70,9 @@ export interface NamedStagedRule {
   /**
    * A glob or a list of globs for every file that decides the result of `check`, such as its
    * sources, its config, and the lockfile. When none of them changed since `check` last passed,
-   * `vp staged` skips it.
+   * `vp staged` skips it. A `{ title, task }` object always runs.
    */
-  inputs?: string | Array<string>;
+  inputs?: string | ReadonlyArray<string>;
 }
 
 export type StagedConfig = Record<string, StagedTask | NamedStagedRule> | GenerateTask;

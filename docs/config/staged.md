@@ -74,11 +74,13 @@ Rules run in parallel, except where one changes what another one reads:
 
 ### Check without fixing
 
-A normal run uses the `fix` command of a rule, or `check` if the rule has no `fix`. With `vp staged --check`, it is the other way around, and the run fails if a file changes. A rule that has only `fix` still runs it, and `vp staged` then undoes the change.
+A normal run uses the `fix` command of a rule, or `check` if the rule has no `fix`. With `vp staged --check`, it is the other way around, and the run fails if a tracked file or the index changes.
+
+A rule that has only `fix` still runs it, and `vp staged` then undoes the change. It cannot undo the change with `--diff` or `--no-stash`, because these runs have no backup. A rule with a glob as its key runs the same command as without `--check`.
 
 ### Skip checks that already passed
 
-`vp staged` skips a `check` with `inputs` when it already passed and none of the inputs have changed since then. It also compares the matched files, the command, the installed packages, and the environment variables `PATH`, `NODE_ENV`, `NODE_OPTIONS`, and `CI`. A `fix` command always runs.
+`vp staged` skips a `check` with `inputs` when it already passed and none of the inputs have changed since then. It also compares the matched files, the command, the installed packages, and the environment variables `PATH`, `NODE_ENV`, `NODE_OPTIONS`, and `CI`. A `fix` command and a `{ title, task }` object always run.
 
 List everything that the command reads, such as its config and the lockfile. If you leave out a file, the check does not run again when that file changes.
 

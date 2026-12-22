@@ -41,3 +41,23 @@ The file is as it was.
 ```
 Hello
 ```
+
+## `vp staged --check --fail-on-changes`
+
+--fail-on-changes alone would keep the change.
+
+**Exit code:** 1
+
+```
+⚠ Rule `format` has no `check` command, so `--check` runs its `fix` command.
+
+✔ node tool.mjs fix
+✖ These files need fixing: a.txt
+✔ Done reverting to original state!
+```
+
+## `vpt print-file a.txt`
+
+```
+Hello
+```

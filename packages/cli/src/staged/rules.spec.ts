@@ -61,8 +61,9 @@ describe('StagedRules', () => {
   });
 
   it('reads named rules, and runs `check` instead of `fix` with `--check`', () => {
+    const sources = ['*.ts', '!*.gen.ts'] as const;
     const config: StagedConfig = {
-      lint: { files: ['*.ts', '!*.gen.ts'], fix: 'vp lint --fix', check: 'vp lint' },
+      lint: { files: sources, fix: 'vp lint --fix', check: 'vp lint' },
       types: {
         files: '*.{ts}',
         check: 'tsc --noEmit',
@@ -144,6 +145,26 @@ describe('StagedRules', () => {
     expect(withRule({ files: '*', fix: ' ', check: [] })).toThrow('needs a `fix` or a `check`');
     expect(withRule({ files: '*', fix: 'a', inputs: 'src' })).toThrow('has no `check` command');
     expect(withRule({ fix: 'a' })).toThrow('should be a rule with `files`');
+    expect(withRule({ files: '*', fix: { files: '*', fix: 'a' } })).toThrow(
+      'should have a string `title`',
+    );
+    expect(withRule({ files: '*', title: 'a', task: () => {} })).toThrow(
+      'takes a function task as `fix` or `check`',
+    );
+    // eslint-disable-next-line no-sparse-arrays
+    expect(withRule({ files: ['*.ts', , '*.md'], check: 'a' })).toThrow(
+      "Invalid value for 'lint.files'",
+    );
+    expect(() => new StagedRules({ files: '*', check: 'a' })).toThrow('needs a name');
+    expect(() => new StagedRules({ files: ['*'], title: 'a', task: () => {} })).toThrow(
+      'needs a name',
+    );
+  });
+
+  it('accepts `files`, `fix`, and `check` as names of rules', () => {
+    const rule = { files: '*', check: 'a' };
+
+    expect(rulesFor({ files: rule, fix: rule, check: rule }).rules).toHaveLength(3);
   });
 
   it('rejects invalid values with every validation error', () => {

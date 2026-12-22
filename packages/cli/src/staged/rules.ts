@@ -123,12 +123,15 @@ interface UncheckedNamedRule {
 const NAMED_RULE_OPTIONS = ['files', 'fix', 'check', 'passFiles', 'inputs'];
 
 function isNamedRule(value: unknown): value is UncheckedNamedRule {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && 'files' in value;
+}
+
+/** A rule in the place of the whole config. Its options would be globs that match nothing. */
+function isRuleWithoutName(config: unknown): boolean {
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    'files' in value &&
-    !('task' in value)
+    isNamedRule(config) &&
+    (typeof config.files === 'string' || Array.isArray(config.files)) &&
+    ['fix', 'check', 'task'].some((option) => option in config)
   );
 }
 
@@ -136,8 +139,10 @@ function isBlank(value: unknown): boolean {
   return Array.isArray(value) ? value.every(isBlank) : typeof value === 'string' && !value.trim();
 }
 
+const TASK_OBJECT_HELP = 'A function task should have a string `title` and a function `task`.';
+
 /** Throws unless `value` is something that a rule can run. */
-function checkTask(name: string, value: unknown): void {
+function checkTask(name: string, value: unknown, objectHelp = TASK_OBJECT_HELP): void {
   let help: string | undefined;
   if (Array.isArray(value)) {
     if (!isSequentialTasks(value)) {
@@ -146,8 +151,7 @@ function checkTask(name: string, value: unknown): void {
     }
   } else if (isTaskObject(value)) {
     if (typeof value.title !== 'string' || typeof value.task !== 'function') {
-      help =
-        'An object should be a rule with `files`, or a function task, where `title` should be a string and `task` should be a function.';
+      help = objectHelp;
     }
   } else if (typeof value !== 'string' && typeof value !== 'function') {
     help = 'Should be a string, a function, an object or an array of strings and functions.';
@@ -158,7 +162,8 @@ function checkTask(name: string, value: unknown): void {
 }
 
 function globsOf(name: string, value: unknown): Array<string> {
-  const globs: Array<unknown> = Array.isArray(value) ? value : [value];
+  // `Array.from` turns holes into `undefined`, which `every` would skip.
+  const globs: Array<unknown> = Array.isArray(value) ? Array.from(value) : [value];
   if (!globs.every((glob) => typeof glob === 'string')) {
     throw new StagedConfigError(
       configurationError(name, 'Should be a glob or a list of globs.', value),
@@ -170,6 +175,9 @@ function globsOf(name: string, value: unknown): Array<string> {
 /** Reads `{ files, fix, check, passFiles, inputs }` and picks the task to run. */
 function readNamedRule(name: string, rule: UncheckedNamedRule, preferCheck: boolean): RuleSource {
   const problem = (help: string) => new StagedConfigError(configurationError(name, help, rule));
+  if ('task' in rule) {
+    throw problem('A rule with `files` takes a function task as `fix` or `check`.');
+  }
   const unknown = Object.keys(rule).find((key) => !NAMED_RULE_OPTIONS.includes(key));
   if (unknown !== undefined) {
     throw problem(
@@ -237,6 +245,16 @@ export class StagedRules {
       throw new StagedConfigError('✖ The staged config should not be empty.');
     }
 
+    if (isRuleWithoutName(config)) {
+      throw new StagedConfigError(
+        configurationError(
+          'staged',
+          'A rule with `files` needs a name, for example `staged: { lint: { files, fix } }`.',
+          config,
+        ),
+      );
+    }
+
     const errors: Array<string> = [];
     let usesGitAdd = false;
     for (const [key, entry] of entries) {
@@ -252,7 +270,7 @@ export class StagedRules {
             );
           }
         } else {
-          checkTask(key, entry);
+          checkTask(key, entry, `An object should be a rule with \`files\`. ${TASK_OBJECT_HELP}`);
           const label = this.checkBraces(key);
           source = { label, files: [], inputs: [], passFiles: true, value: entry };
         }

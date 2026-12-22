@@ -28,6 +28,12 @@ steps = [
   { argv = ["git", "init"], snapshot = false },
   { argv = ["vpt", "write-file", "vite.config.ts", "export default { staged: { lint: { files: '*.ts', fixer: 'vp lint --fix' }, types: { files: '*.ts', fix: 'vp fmt', inputs: 'src' } } };\n"], snapshot = false },
   { argv = ["vp", "staged"], continue-on-failure = true },
+  { argv = ["vpt", "write-file", "vite.config.ts", "export default { staged: { files: '*.txt', check: 'node tool.mjs check' } };\n"], snapshot = false },
+  { argv = ["vp", "staged"], comment = "Without a name, these would be two globs that match nothing.", continue-on-failure = true },
+  { argv = ["vpt", "write-file", "vite.config.ts", "export default { staged: { types: { files: '*.txt', check: 'node tool.mjs links', inputs: '/src' } } };\n"], snapshot = false },
+  { argv = ["vpt", "write-file", "a.txt", "a\n"], snapshot = false },
+  { argv = ["git", "add", "a.txt"], snapshot = false },
+  { argv = ["vp", "staged"], comment = "An unusable glob names its rule.", continue-on-failure = true },
 ]
 
 [[case]]
@@ -43,4 +49,6 @@ steps = [
   { argv = ["git", "add", "a.txt"], snapshot = false },
   { argv = ["vp", "staged", "--check"], continue-on-failure = true },
   { argv = ["vpt", "print-file", "a.txt"], comment = "The file is as it was." },
+  { argv = ["vp", "staged", "--check", "--fail-on-changes"], comment = "--fail-on-changes alone would keep the change.", continue-on-failure = true },
+  { argv = ["vpt", "print-file", "a.txt"] },
 ]
