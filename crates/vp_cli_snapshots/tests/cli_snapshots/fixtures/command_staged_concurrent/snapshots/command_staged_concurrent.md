@@ -57,7 +57,9 @@ VITE+ - The Unified Toolchain for the Web
 
 error: unexpected argument '--no-cwd' found
 
-Usage: vp staged [OPTIONS]
+  tip: a similar argument exists: '--no-cache'
+
+Usage: vp staged --no-cache
 
 For more information, try '--help'.
 ```

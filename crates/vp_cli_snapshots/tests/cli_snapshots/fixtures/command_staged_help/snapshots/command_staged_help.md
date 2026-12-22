@@ -11,6 +11,7 @@ Run linters on staged files using staged config from vite.config.ts.
 
 Options:
   --allow-empty                        Allow empty commits when tasks revert all staged changes
+  --check                              Run the check command of each rule instead of fix, and fail when a file changes
   -p, --concurrent [<number|boolean>]  Run tasks at the same time. Use false to run one task at a time
   --no-concurrent                      Run one task at a time
   --continue-on-error                  Run all tasks to completion even if one fails
@@ -21,6 +22,7 @@ Options:
   --fail-on-changes                    Fail with exit code 1 when tasks modify tracked files
   --hide-partially-staged              Hide unstaged changes from partially staged files
   --hide-unstaged                      Hide all unstaged changes before running tasks
+  --no-cache                           Also run checks that already passed with the same inputs
   --no-stash                           Disable the backup stash
   -q, --quiet                          Disable console output
   -r, --relative                       Pass filepaths relative to cwd to tasks
@@ -42,6 +44,7 @@ Run linters on staged files using staged config from vite.config.ts.
 
 Options:
   --allow-empty                        Allow empty commits when tasks revert all staged changes
+  --check                              Run the check command of each rule instead of fix, and fail when a file changes
   -p, --concurrent [<number|boolean>]  Run tasks at the same time. Use false to run one task at a time
   --no-concurrent                      Run one task at a time
   --continue-on-error                  Run all tasks to completion even if one fails
@@ -52,6 +55,7 @@ Options:
   --fail-on-changes                    Fail with exit code 1 when tasks modify tracked files
   --hide-partially-staged              Hide unstaged changes from partially staged files
   --hide-unstaged                      Hide all unstaged changes before running tasks
+  --no-cache                           Also run checks that already passed with the same inputs
   --no-stash                           Disable the backup stash
   -q, --quiet                          Disable console output
   -r, --relative                       Pass filepaths relative to cwd to tasks
@@ -73,6 +77,7 @@ Run linters on staged files using staged config from vite.config.ts.
 
 Options:
   --allow-empty                        Allow empty commits when tasks revert all staged changes
+  --check                              Run the check command of each rule instead of fix, and fail when a file changes
   -p, --concurrent [<number|boolean>]  Run tasks at the same time. Use false to run one task at a time
   --no-concurrent                      Run one task at a time
   --continue-on-error                  Run all tasks to completion even if one fails
@@ -83,6 +88,7 @@ Options:
   --fail-on-changes                    Fail with exit code 1 when tasks modify tracked files
   --hide-partially-staged              Hide unstaged changes from partially staged files
   --hide-unstaged                      Hide all unstaged changes before running tasks
+  --no-cache                           Also run checks that already passed with the same inputs
   --no-stash                           Disable the backup stash
   -q, --quiet                          Disable console output
   -r, --relative                       Pass filepaths relative to cwd to tasks

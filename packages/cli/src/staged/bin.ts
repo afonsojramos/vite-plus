@@ -40,7 +40,7 @@ if (!stagedConfig) {
 
 let rules: StagedRules;
 try {
-  rules = new StagedRules(stagedConfig);
+  rules = new StagedRules(stagedConfig, { check: args.check ?? undefined });
 } catch (error) {
   if (!(error instanceof StagedConfigError)) {
     throw error;
@@ -78,6 +78,8 @@ const exitCode = await runStaged({
   // findStagedConfig changed to the config's directory, or to an explicit --cwd.
   cwd: process.cwd(),
   allowEmpty: args.allowEmpty ?? undefined,
+  cache: args.cache ?? undefined,
+  check: args.check ?? undefined,
   concurrent: args.concurrent ?? undefined,
   continueOnError: args.continueOnError ?? undefined,
   debug: args.debug ?? undefined,

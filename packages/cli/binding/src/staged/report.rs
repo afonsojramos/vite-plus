@@ -21,6 +21,8 @@ pub(super) struct StagedReporter {
     debug: bool,
     /// `--diff` runs on changed files rather than staged files.
     diff: bool,
+    /// `--check` reports files that need fixing.
+    check: bool,
     colors: bool,
     started: Instant,
     state: Mutex<ReportState>,
@@ -37,12 +39,13 @@ struct ReportState {
 }
 
 impl StagedReporter {
-    pub(super) fn new(quiet: bool, verbose: bool, debug: bool, diff: bool) -> Self {
+    pub(super) fn new(quiet: bool, verbose: bool, debug: bool, diff: bool, check: bool) -> Self {
         Self {
             quiet,
             verbose,
             debug,
             diff,
+            check,
             colors: colors_enabled(),
             started: Instant::now(),
             state: Mutex::new(ReportState::default()),
@@ -231,6 +234,17 @@ impl StagedReporter {
                 self.print_outputs(&outputs, true);
                 1
             }
+            RunStatus::FailedOnChanges if self.check => {
+                let files = result
+                    .as_ref()
+                    .map(|outcome| shorten(&outcome.modified_files))
+                    .unwrap_or_default();
+                self.error(&self.paint(&red, &format!("✖ These files need fixing: {files}")));
+                reverted();
+                self.print_recovery(result);
+                self.print_outputs(&outputs, true);
+                1
+            }
             RunStatus::FailedOnChanges => {
                 self.error(
                     &self.paint(&red, "✖ Tasks modified files and --fail-on-changes was used!"),
@@ -313,6 +327,7 @@ impl StagedReporter {
             Event::TaskQueued { label, file_count, .. } => {
                 format!("queued `{label}` for {file_count} file(s)")
             }
+            Event::TaskCached { label, .. } => format!("skipped `{label}`: it already passed"),
             Event::TaskStarted { label, .. } => format!("started `{label}`"),
             Event::CommandStarted { command, chunk_index, chunk_total, .. } => {
                 format!("running `{command}` ({}/{chunk_total})", chunk_index + 1)
@@ -395,6 +410,13 @@ impl EventSink for StagedReporter {
             Event::CommandSkipped { command, .. } => {
                 self.warn(&format!("{} {command}", self.paint(&Style::new().dim(), "↓")));
             }
+            Event::TaskCached { label, .. } => {
+                self.log(&format!("{} {label} (already passed)", self.done()));
+            }
+            Event::InputsUnusable { label, reason, .. } => self.warn(&self.paint(
+                &Style::new().yellow(),
+                &format!("⚠ `{label}` is never skipped: in `inputs`, {reason}."),
+            )),
             Event::InterruptedRunRestored { files } => self.notice(&format!(
                 "{} An earlier run was killed. Restored the unstaged changes that it had hidden: {}\n",
                 self.done(),

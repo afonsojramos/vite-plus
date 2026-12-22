@@ -36,6 +36,10 @@ describe('JavaScript command NAPI arguments', () => {
         parseStagedArgs(['--allow-empty', '--concurrent=2', '--diff-filter', 'ACMR', '--no-stash']),
       ),
     ).toEqual({ allowEmpty: true, concurrent: 2, diffFilter: 'ACMR', stash: false });
+    expect(expectParsed(parseStagedArgs(['--check', '--no-cache']))).toEqual({
+      cache: false,
+      check: true,
+    });
     expect(expectParsed(parseStagedArgs([]))).toEqual({});
   });
 

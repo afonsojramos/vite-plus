@@ -1,0 +1,46 @@
+[[case]]
+name = "command_staged_named_rules"
+vp = ["local", "global"]
+comment = "Named rules say what fixes and what checks. A check with inputs is skipped when it already passed."
+steps = [
+  { argv = ["git", "init"], snapshot = false },
+  { argv = ["vpt", "write-file", "links.json", "{}\n"], snapshot = false },
+  { argv = ["git", "add", "-A"], snapshot = false },
+  { argv = ["git", "-c", "user.name=Vite Plus", "-c", "user.email=vite-plus@example.com", "commit", "-m", "init"], snapshot = false },
+  { argv = ["vpt", "write-file", "a.txt", "Hello\n"], snapshot = false },
+  { argv = ["vpt", "write-file", "b.gen.txt", "Generated\n"], snapshot = false },
+  { argv = ["git", "add", "a.txt", "b.gen.txt"], snapshot = false },
+  { argv = ["vp", "staged", "--check", "--no-concurrent"], comment = "--check runs the check command, which finds a problem.", continue-on-failure = true },
+  { argv = ["vp", "staged", "--verbose"], comment = "The fixer runs first, and `links` gets no file names." },
+  { argv = ["git", "show", ":a.txt", ":b.gen.txt"], comment = "The fix is staged. The excluded file stays as it was." },
+  { argv = ["vp", "staged"], comment = "`links` already passed with these inputs. Fixers always run." },
+  { argv = ["vp", "staged", "--no-cache"], comment = "--no-cache runs it again." },
+  { argv = ["vpt", "write-file", "links.json", "[]\n"], snapshot = false },
+  { argv = ["vp", "staged"], comment = "So does a changed input." },
+  { argv = ["vp", "staged", "--check"], comment = "Everything passes.", continue-on-failure = true },
+]
+
+[[case]]
+name = "command_staged_named_rules_invalid"
+vp = ["local", "global"]
+comment = "Every mistake in a named rule is reported."
+steps = [
+  { argv = ["git", "init"], snapshot = false },
+  { argv = ["vpt", "write-file", "vite.config.ts", "export default { staged: { lint: { files: '*.ts', fixer: 'vp lint --fix' }, types: { files: '*.ts', fix: 'vp fmt', inputs: 'src' } } };\n"], snapshot = false },
+  { argv = ["vp", "staged"], continue-on-failure = true },
+]
+
+[[case]]
+name = "command_staged_named_rules_fix_only"
+vp = ["local", "global"]
+comment = "With --check, a rule without a check command still runs its fixer, and the change is undone."
+steps = [
+  { argv = ["git", "init"], snapshot = false },
+  { argv = ["vpt", "write-file", "vite.config.ts", "export default { staged: { format: { files: '*.txt', fix: 'node tool.mjs fix' } } };\n"], snapshot = false },
+  { argv = ["git", "add", "-A"], snapshot = false },
+  { argv = ["git", "-c", "user.name=Vite Plus", "-c", "user.email=vite-plus@example.com", "commit", "-m", "init"], snapshot = false },
+  { argv = ["vpt", "write-file", "a.txt", "Hello\n"], snapshot = false },
+  { argv = ["git", "add", "a.txt"], snapshot = false },
+  { argv = ["vp", "staged", "--check"], continue-on-failure = true },
+  { argv = ["vpt", "print-file", "a.txt"], comment = "The file is as it was." },
+]

@@ -4856,6 +4856,8 @@ export interface StagedAction {
 
 export interface StagedArgs {
   allowEmpty?: boolean;
+  cache?: boolean;
+  check?: boolean;
   concurrent?: boolean | number;
   continueOnError?: boolean;
   cwd?: string;
@@ -4873,7 +4875,14 @@ export interface StagedArgs {
 }
 
 export interface StagedRule {
-  pattern: string;
+  /** The name of the rule, or the glob of a lint-staged rule. */
+  label: string;
+  /** Globs of a named rule. Empty for a lint-staged rule. */
+  files: Array<string>;
+  /** Whether the commands change files. If absent, the engine guesses it from the commands. */
+  fixes?: boolean;
+  /** Globs for the files that decide the result of a check, relative to `cwd`. */
+  inputs: Array<string>;
   /** Steps run in order; the actions of one step run in parallel. */
   steps: Array<Array<StagedAction>>;
   /** The rule contains functions: call `resolveRule` for its steps. */
@@ -4890,6 +4899,8 @@ export interface StagedRunOptions {
   /** Directory that patterns and relative paths are anchored to. */
   cwd: string;
   allowEmpty?: boolean;
+  cache?: boolean;
+  check?: boolean;
   concurrent?: boolean | number;
   continueOnError?: boolean;
   debug?: boolean;

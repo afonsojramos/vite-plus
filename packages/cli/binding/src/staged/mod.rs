@@ -20,8 +20,9 @@ use napi::{
 };
 use napi_derive::napi;
 use staged_core::{
-    CallbackResult, CancelToken, CommandResolver, CommandSpec, FilePatterns, ResolveContext,
-    ResolveError, ResolvedTask, RunOptions, StagedFile, TaskAction, TaskCallback,
+    Access, CacheMode, CallbackResult, CancelToken, CommandResolver, CommandSpec, FilePatterns,
+    Inputs, ResolveContext, ResolveError, ResolvedTask, RunOptions, StagedFile, TaskAction,
+    TaskCallback,
 };
 
 use self::report::StagedReporter;
@@ -44,7 +45,14 @@ pub struct StagedAction {
 
 #[napi(object, object_to_js = false)]
 pub struct StagedRule {
-    pub pattern: String,
+    /// The name of the rule, or the glob of a lint-staged rule.
+    pub label: String,
+    /// Globs of a named rule. Empty for a lint-staged rule.
+    pub files: Vec<String>,
+    /// Whether the commands change files. If absent, the engine guesses it from the commands.
+    pub fixes: Option<bool>,
+    /// Globs for the files that decide the result of a check, relative to `cwd`.
+    pub inputs: Vec<String>,
     /// Steps run in order; the actions of one step run in parallel.
     pub steps: Vec<Vec<StagedAction>>,
     /// The rule contains functions: call `resolveRule` for its steps.
@@ -75,6 +83,8 @@ pub struct StagedRunOptions {
     /// Directory that patterns and relative paths are anchored to.
     pub cwd: String,
     pub allow_empty: Option<bool>,
+    pub cache: Option<bool>,
+    pub check: Option<bool>,
     pub concurrent: Option<Either<bool, u32>>,
     pub continue_on_error: Option<bool>,
     pub debug: Option<bool>,
@@ -125,6 +135,8 @@ pub fn cancel_staged() {
 pub async fn run_staged(options: StagedRunOptions) -> Result<u32> {
     let flags = StagedFlags {
         allow_empty: options.allow_empty,
+        cache: options.cache,
+        check: options.check,
         concurrent: options.concurrent,
         continue_on_error: options.continue_on_error,
         diff: options.diff,
@@ -143,6 +155,7 @@ pub async fn run_staged(options: StagedRunOptions) -> Result<u32> {
         flags.verbose.unwrap_or(false),
         options.debug.unwrap_or(false),
         flags.diff.is_some(),
+        flags.check.unwrap_or(false),
     );
     let run_options = run_options(options.cwd.into(), flags, reporter.colors());
 
@@ -189,6 +202,8 @@ pub async fn run_staged(options: StagedRunOptions) -> Result<u32> {
 #[derive(Default)]
 struct StagedFlags {
     allow_empty: Option<bool>,
+    cache: Option<bool>,
+    check: Option<bool>,
     concurrent: Option<Either<bool, u32>>,
     continue_on_error: Option<bool>,
     diff: Option<String>,
@@ -206,16 +221,20 @@ struct StagedFlags {
 /// Map the options to the engine, with lint-staged 17's defaults (`parseOptions.js`).
 fn run_options(cwd: std::path::PathBuf, flags: StagedFlags, colors: bool) -> RunOptions {
     let fail_on_changes = flags.fail_on_changes.unwrap_or(false);
+    let check = flags.check.unwrap_or(false);
     // As in lint-staged, `--diff` makes no backup by default.
     let stash = flags.stash.unwrap_or(flags.diff.is_none());
     let hide_unstaged = flags.hide_unstaged.unwrap_or(false);
     let mut run_options = RunOptions {
         cwd,
         allow_empty: flags.allow_empty.unwrap_or(false),
+        cache: if flags.cache.unwrap_or(true) { CacheMode::Inputs } else { CacheMode::Off },
         continue_on_error: flags.continue_on_error.unwrap_or(false),
         diff: flags.diff,
         diff_filter: flags.diff_filter,
-        fail_on_changes,
+        fail_on_changes: fail_on_changes || check,
+        // `--fail-on-changes` allows what a task stages itself, as in lint-staged.
+        fail_on_staged_changes: check,
         hide_unstaged,
         // `--hide-unstaged` covers partially staged files too.
         hide_partially_staged: !hide_unstaged && flags.hide_partially_staged.unwrap_or(true),
@@ -261,7 +280,12 @@ impl CommandResolver for JsRulesResolver {
     ) -> std::result::Result<Vec<ResolvedTask>, ResolveError> {
         let mut tasks = Vec::new();
         for (index, rule) in self.rules.iter().enumerate() {
-            let matched = ctx.matching_files(&FilePatterns::glob(&rule.pattern))?;
+            let patterns = if rule.files.is_empty() {
+                FilePatterns::glob(&rule.label)
+            } else {
+                FilePatterns::list(&rule.files)
+            };
+            let matched = ctx.matching_files(&patterns)?;
             if matched.is_empty() {
                 continue;
             }
@@ -286,7 +310,14 @@ impl CommandResolver for JsRulesResolver {
                 continue;
             }
             let files = matched.iter().map(|file| file.repo_path.clone()).collect();
-            tasks.push(ResolvedTask::new(rule.pattern.clone(), steps, files));
+            let mut task = ResolvedTask::new(rule.label.clone(), steps, files);
+            if let Some(fixes) = rule.fixes {
+                task.access = if fixes { Access::Writes } else { Access::Reads };
+            }
+            if !rule.inputs.is_empty() {
+                task.inputs = Some(Inputs::new(ctx.repo_root, ctx.cwd, rule.inputs.clone())?);
+            }
+            tasks.push(task);
         }
         Ok(tasks)
     }
@@ -396,6 +427,21 @@ mod tests {
             ..StagedFlags::default()
         });
         assert!(reverted.revert);
+    }
+
+    #[test]
+    fn check_fails_on_every_change_and_undoes_it() {
+        let options = mapped(StagedFlags { check: Some(true), ..StagedFlags::default() });
+        assert!(options.fail_on_changes);
+        assert!(options.fail_on_staged_changes);
+        assert!(options.revert);
+    }
+
+    #[test]
+    fn no_cache_runs_every_check() {
+        assert_eq!(mapped(StagedFlags::default()).cache, CacheMode::Inputs);
+        let options = mapped(StagedFlags { cache: Some(false), ..StagedFlags::default() });
+        assert_eq!(options.cache, CacheMode::Off);
     }
 
     #[test]

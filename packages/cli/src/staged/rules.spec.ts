@@ -8,6 +8,11 @@ function rulesFor(config: StagedConfig): StagedRules {
   return new StagedRules(config);
 }
 
+// Takes shapes that the config types reject. JavaScript users can still write them.
+function withRule(rule: unknown): () => StagedRules {
+  return () => new StagedRules({ lint: rule });
+}
+
 describe('StagedRules', () => {
   it('describes string and array rules without JavaScript callbacks', () => {
     const { rules } = rulesFor({
@@ -16,13 +21,24 @@ describe('StagedRules', () => {
     });
 
     expect(rules).toEqual([
-      { pattern: '*.ts', steps: [[{ command: 'vp check --fix' }]], dynamic: false },
       {
-        pattern: '*.md',
+        label: '*.ts',
+        files: [],
+        inputs: [],
+        steps: [[{ command: 'vp check --fix', appendFiles: true }]],
+        dynamic: false,
+      },
+      {
+        label: '*.md',
+        files: [],
+        inputs: [],
         steps: [
-          [{ command: 'vp fmt' }],
-          [{ command: 'echo a' }, { command: 'echo b' }],
-          [{ command: 'git diff --check' }],
+          [{ command: 'vp fmt', appendFiles: true }],
+          [
+            { command: 'echo a', appendFiles: true },
+            { command: 'echo b', appendFiles: true },
+          ],
+          [{ command: 'git diff --check', appendFiles: true }],
         ],
         dynamic: false,
       },
@@ -31,15 +47,103 @@ describe('StagedRules', () => {
 
   it('marks rules with functions as dynamic, and a top-level function as `*`', () => {
     expect(rulesFor({ '*.ts': ['vp fmt', () => 'tsc'] }).rules[0].dynamic).toBe(true);
-    expect(rulesFor(() => 'tsc').rules).toEqual([{ pattern: '*', steps: [], dynamic: true }]);
+    expect(rulesFor(() => 'tsc').rules).toEqual([
+      { label: '*', files: [], inputs: [], steps: [], dynamic: true },
+    ]);
   });
 
   it('rewrites single-value braces and warns, as lint-staged does', () => {
     const staged = rulesFor({ '*.{js}': 'a', '*.{{js,ts}}': 'b', '*.{js,ts}': 'c' });
 
-    expect(staged.rules.map((rule) => rule.pattern)).toEqual(['*.js', '*.{js,ts}', '*.{js,ts}']);
+    expect(staged.rules.map((rule) => rule.label)).toEqual(['*.js', '*.{js,ts}', '*.{js,ts}']);
     expect(staged.warnings).toHaveLength(2);
     expect(staged.warnings[0]).toContain('`*.{js}`. Reformatted as: `*.js`');
+  });
+
+  it('reads named rules, and runs `check` instead of `fix` with `--check`', () => {
+    const config: StagedConfig = {
+      lint: { files: ['*.ts', '!*.gen.ts'], fix: 'vp lint --fix', check: 'vp lint' },
+      types: {
+        files: '*.{ts}',
+        check: 'tsc --noEmit',
+        passFiles: false,
+        inputs: ['src', 'tsconfig.json'],
+      },
+      '*.md': 'vp fmt',
+    };
+
+    const lint = { label: 'lint', files: ['*.ts', '!*.gen.ts'], inputs: [], dynamic: false };
+    const types = {
+      label: 'types',
+      files: ['*.ts'],
+      fixes: false,
+      inputs: ['src', 'tsconfig.json'],
+      steps: [[{ command: 'tsc --noEmit', appendFiles: false }]],
+      dynamic: false,
+    };
+    const markdown = {
+      label: '*.md',
+      files: [],
+      inputs: [],
+      steps: [[{ command: 'vp fmt', appendFiles: true }]],
+      dynamic: false,
+    };
+    const staged = rulesFor(config);
+    expect(staged.rules).toEqual([
+      { ...lint, fixes: true, steps: [[{ command: 'vp lint --fix', appendFiles: true }]] },
+      types,
+      markdown,
+    ]);
+    expect(staged.warnings).toHaveLength(1);
+    expect(staged.warnings[0]).toContain('`*.{ts}`. Reformatted as: `*.ts`');
+    expect(new StagedRules(config, { check: true }).rules).toEqual([
+      { ...lint, fixes: false, steps: [[{ command: 'vp lint', appendFiles: true }]] },
+      types,
+      markdown,
+    ]);
+  });
+
+  it('warns when `--check` has to run `fix`', () => {
+    const config: StagedConfig = { format: { files: '*', fix: 'vp fmt' } };
+
+    expect(rulesFor(config).warnings).toEqual([]);
+    const staged = new StagedRules(config, { check: true });
+    expect(staged.rules[0].fixes).toBe(true);
+    expect(staged.warnings[0]).toContain('Rule `format` has no `check` command');
+  });
+
+  it('runs functions and task objects of named rules', async () => {
+    const staged = rulesFor({
+      lint: {
+        files: '*.ts',
+        fix: ['vp fmt', (files) => `eslint ${files.join(' ')}`],
+        passFiles: false,
+      },
+      locales: { files: '*.json', check: { title: 'Validate', task: () => {} } },
+    });
+
+    expect(staged.rules[0]).toMatchObject({ label: 'lint', dynamic: true });
+    expect(await staged.resolveRule(0, ['/r/a.ts'], 1000)).toEqual([
+      [{ command: 'vp fmt', appendFiles: false }],
+      [{ command: 'eslint /r/a.ts', appendFiles: false }],
+    ]);
+    expect(staged.rules[1].steps).toEqual([[{ taskId: 0, title: 'Validate' }]]);
+  });
+
+  it('says what is wrong with a named rule', () => {
+    expect(withRule({ files: '*', check: 'a', file: '*' })).toThrow('Unknown option `file`');
+    expect(withRule({ files: [], check: 'a' })).toThrow('at least one glob');
+    expect(withRule({ files: 1, check: 'a' })).toThrow("Invalid value for 'lint.files'");
+    expect(withRule({ files: '*', check: 'a', inputs: [1] })).toThrow(
+      "Invalid value for 'lint.inputs'",
+    );
+    expect(withRule({ files: '*', check: 'a', passFiles: 'no' })).toThrow(
+      "Invalid value for 'lint.passFiles'",
+    );
+    expect(withRule({ files: '*', check: 42 })).toThrow("Invalid value for 'lint.check'");
+    expect(withRule({ files: '*', fix: ' ', check: [] })).toThrow('needs a `fix` or a `check`');
+    expect(withRule({ files: '*', fix: 'a', inputs: 'src' })).toThrow('has no `check` command');
+    expect(withRule({ fix: 'a' })).toThrow('should be a rule with `files`');
   });
 
   it('rejects invalid values with every validation error', () => {

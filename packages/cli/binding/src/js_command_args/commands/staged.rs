@@ -40,6 +40,13 @@ struct StagedCliArgs {
     allow_empty: bool,
 
     #[arg(
+        long,
+        action = ArgAction::SetTrue,
+        help = "Run the check command of each rule instead of fix, and fail when a file changes"
+    )]
+    check: bool,
+
+    #[arg(
         short = 'p',
         long,
         value_name = "number|boolean",
@@ -109,6 +116,9 @@ struct StagedCliArgs {
     )]
     hide_unstaged: bool,
 
+    #[arg(long = "no-cache", help = "Also run checks that already passed with the same inputs")]
+    no_cache: bool,
+
     #[arg(long = "no-stash", help = "Disable the backup stash")]
     no_stash: bool,
 
@@ -151,6 +161,8 @@ fn staged_command() -> Command {
 #[napi(object, object_from_js = false)]
 pub struct StagedArgs {
     pub allow_empty: Option<bool>,
+    pub cache: Option<bool>,
+    pub check: Option<bool>,
     pub concurrent: Option<Either<bool, u32>>,
     pub continue_on_error: Option<bool>,
     pub cwd: Option<String>,
@@ -181,6 +193,8 @@ impl From<StagedCliArgs> for StagedArgs {
 
         Self {
             allow_empty: value.allow_empty.then_some(true),
+            cache: value.no_cache.then_some(false),
+            check: value.check.then_some(true),
             concurrent,
             continue_on_error: value.continue_on_error.then_some(true),
             cwd: value.cwd,
@@ -285,6 +299,7 @@ mod tests {
     fn parses_supported_options() {
         let args = parsed(&[
             "--allow-empty",
+            "--check",
             "--continue-on-error",
             "--cwd",
             "packages/app",
@@ -295,6 +310,7 @@ mod tests {
             "--fail-on-changes",
             "--hide-partially-staged",
             "--hide-unstaged",
+            "--no-cache",
             "--no-stash",
             "--quiet",
             "--relative",
@@ -303,6 +319,7 @@ mod tests {
         ]);
 
         assert!(args.allow_empty);
+        assert!(args.check);
         assert!(args.continue_on_error);
         assert_eq!(args.cwd.as_deref(), Some("packages/app"));
         assert!(args.debug);
@@ -311,6 +328,7 @@ mod tests {
         assert!(args.fail_on_changes);
         assert!(args.hide_partially_staged);
         assert!(args.hide_unstaged);
+        assert!(args.no_cache);
         assert!(args.no_stash);
         assert!(args.quiet);
         assert!(args.relative);
@@ -365,9 +383,12 @@ mod tests {
 
     #[test]
     fn maps_explicit_values_for_javascript() {
-        let args = StagedArgs::from(parsed(&["--concurrent=3", "--no-stash", "--debug"]));
+        let args =
+            StagedArgs::from(parsed(&["--concurrent=3", "--no-cache", "--no-stash", "--debug"]));
 
         assert!(matches!(args.concurrent, Some(Either::B(3))));
+        assert_eq!(args.cache, Some(false));
+        assert_eq!(args.check, None);
         assert_eq!(args.stash, Some(false));
         assert_eq!(args.debug, Some(true));
         assert_eq!(args.quiet, None);

@@ -1,5 +1,5 @@
-// Turns a `staged` config (lint-staged 17 shapes) into rules for the native engine, and runs the
-// parts that need JavaScript: command functions and `{ title, task }` objects.
+// Turns a `staged` config (named rules and lint-staged 17 shapes) into rules for the native
+// engine, and runs the parts that need JavaScript: command functions and `{ title, task }` objects.
 //
 // Rules without functions are fully resolved here, so the engine matches files and spawns
 // commands without calling back. For a rule with functions, the engine asks `resolveRule`
@@ -19,7 +19,14 @@ export interface StagedAction {
 }
 
 export interface StagedRule {
-  pattern: string;
+  /** The name of the rule, or the glob of a lint-staged rule. */
+  label: string;
+  /** Globs of a named rule. Empty for a lint-staged rule. */
+  files: Array<string>;
+  /** Whether the commands of a named rule change files. A lint-staged rule does not say. */
+  fixes?: boolean;
+  /** Globs for the files that decide the result of a check. */
+  inputs: Array<string>;
   /** Steps run in order; the actions of one step run in parallel. Empty for dynamic rules. */
   steps: Array<Array<StagedAction>>;
   /** The rule contains functions, so the engine calls `resolveRule` for its steps. */
@@ -98,6 +105,104 @@ function fixBraces(pattern: string): string {
   return output;
 }
 
+/** The part of a config entry that runs, and what the entry says about it. */
+interface RuleSource extends Omit<StagedRule, 'steps' | 'dynamic'> {
+  value: unknown;
+  passFiles: boolean;
+}
+
+/** A `NamedStagedRule` from user JavaScript, before its options are checked. */
+interface UncheckedNamedRule {
+  files: unknown;
+  fix?: unknown;
+  check?: unknown;
+  passFiles?: unknown;
+  inputs?: unknown;
+}
+
+const NAMED_RULE_OPTIONS = ['files', 'fix', 'check', 'passFiles', 'inputs'];
+
+function isNamedRule(value: unknown): value is UncheckedNamedRule {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'files' in value &&
+    !('task' in value)
+  );
+}
+
+function isBlank(value: unknown): boolean {
+  return Array.isArray(value) ? value.every(isBlank) : typeof value === 'string' && !value.trim();
+}
+
+/** Throws unless `value` is something that a rule can run. */
+function checkTask(name: string, value: unknown): void {
+  let help: string | undefined;
+  if (Array.isArray(value)) {
+    if (!isSequentialTasks(value)) {
+      help =
+        'Should be an array of strings or functions, or single-level nested array or strings of functions.';
+    }
+  } else if (isTaskObject(value)) {
+    if (typeof value.title !== 'string' || typeof value.task !== 'function') {
+      help =
+        'An object should be a rule with `files`, or a function task, where `title` should be a string and `task` should be a function.';
+    }
+  } else if (typeof value !== 'string' && typeof value !== 'function') {
+    help = 'Should be a string, a function, an object or an array of strings and functions.';
+  }
+  if (help) {
+    throw new StagedConfigError(configurationError(name, help, value));
+  }
+}
+
+function globsOf(name: string, value: unknown): Array<string> {
+  const globs: Array<unknown> = Array.isArray(value) ? value : [value];
+  if (!globs.every((glob) => typeof glob === 'string')) {
+    throw new StagedConfigError(
+      configurationError(name, 'Should be a glob or a list of globs.', value),
+    );
+  }
+  return globs;
+}
+
+/** Reads `{ files, fix, check, passFiles, inputs }` and picks the task to run. */
+function readNamedRule(name: string, rule: UncheckedNamedRule, preferCheck: boolean): RuleSource {
+  const problem = (help: string) => new StagedConfigError(configurationError(name, help, rule));
+  const unknown = Object.keys(rule).find((key) => !NAMED_RULE_OPTIONS.includes(key));
+  if (unknown !== undefined) {
+    throw problem(
+      `Unknown option \`${unknown}\`. A rule can have ${NAMED_RULE_OPTIONS.map((key) => `\`${key}\``).join(', ')}.`,
+    );
+  }
+  const files = globsOf(`${name}.files`, rule.files);
+  if (files.length === 0) {
+    throw problem('`files` should have at least one glob.');
+  }
+  const inputs = globsOf(`${name}.inputs`, rule.inputs ?? []);
+  const { passFiles = true } = rule;
+  if (typeof passFiles !== 'boolean') {
+    throw new StagedConfigError(
+      configurationError(`${name}.passFiles`, 'Should be true or false.', passFiles),
+    );
+  }
+  const sides = (['fix', 'check'] as const).filter(
+    (side) => rule[side] !== undefined && rule[side] !== null && !isBlank(rule[side]),
+  );
+  for (const side of sides) {
+    checkTask(`${name}.${side}`, rule[side]);
+  }
+  const side = preferCheck ? sides.at(-1) : sides[0];
+  if (!side) {
+    throw problem('A rule needs a `fix` or a `check` command.');
+  }
+  if (inputs.length > 0 && !sides.includes('check')) {
+    throw problem('`inputs` decide when to skip `check`, and this rule has no `check` command.');
+  }
+  return { label: name, files, fixes: side === 'fix', inputs, passFiles, value: rule[side] };
+}
+
 type Prepared = StagedAction | Array<Prepared>;
 
 const NESTING_HELP =
@@ -109,9 +214,13 @@ export class StagedRules {
   readonly warnings: Array<string> = [];
   private readonly values: Array<unknown> = [];
   private readonly tasks: Array<TaskObject> = [];
+  private readonly passFiles: Array<boolean> = [];
 
-  /** `config` is a `StagedConfig` from user JavaScript, so its shape is checked here. */
-  constructor(config: unknown) {
+  /**
+   * `config` is a `StagedConfig` from user JavaScript, so its shape is checked here. With
+   * `check`, rules run their `check` command instead of `fix`.
+   */
+  constructor(config: unknown, { check = false }: { check?: boolean } = {}) {
     // A top-level function receives every staged file.
     const entries: Array<[string, unknown]> =
       typeof config === 'function'
@@ -130,48 +239,34 @@ export class StagedRules {
 
     const errors: Array<string> = [];
     let usesGitAdd = false;
-    for (const [pattern, value] of entries) {
-      if (Array.isArray(value)) {
-        if (!isSequentialTasks(value)) {
-          errors.push(
-            configurationError(
-              pattern,
-              'Should be an array of strings or functions, or single-level nested array or strings of functions.',
-              value,
-            ),
-          );
-          continue;
+    for (const [key, entry] of entries) {
+      let source: RuleSource;
+      try {
+        if (isNamedRule(entry)) {
+          source = readNamedRule(key, entry, check);
+          source.files = source.files.map((glob) => this.checkBraces(glob));
+          source.inputs = source.inputs.map((glob) => this.checkBraces(glob));
+          if (check && source.fixes) {
+            this.warnings.push(
+              `⚠ Rule \`${key}\` has no \`check\` command, so \`--check\` runs its \`fix\` command.\n`,
+            );
+          }
+        } else {
+          checkTask(key, entry);
+          const label = this.checkBraces(key);
+          source = { label, files: [], inputs: [], passFiles: true, value: entry };
         }
-      } else if (isTaskObject(value)) {
-        if (typeof value.title !== 'string' || typeof value.task !== 'function') {
-          errors.push(
-            configurationError(
-              pattern,
-              'Function task should contain `title` and `task` fields, where `title` should be a string and `task` should be a function.',
-              value,
-            ),
-          );
-          continue;
+      } catch (error) {
+        if (!(error instanceof StagedConfigError)) {
+          throw error;
         }
-      } else if (typeof value !== 'string' && typeof value !== 'function') {
-        errors.push(
-          configurationError(
-            pattern,
-            'Should be a string, a function, an object or an array of strings and functions.',
-            value,
-          ),
-        );
+        errors.push(error.message);
         continue;
       }
 
-      const fixedPattern = fixBraces(pattern);
-      if (fixedPattern !== pattern) {
-        this.warnings.push(
-          `⚠ Detected incorrect braces with only single value: \`${pattern}\`. Reformatted as: \`${fixedPattern}\`\n`,
-        );
-      }
-      this.values.push(value);
-      const rule = this.toRule(fixedPattern, value);
+      const rule = this.toRule(source);
+      this.values.push(source.value);
+      this.passFiles.push(source.passFiles);
       this.rules.push(rule);
       if (rule.steps.some((step) => step.some((action) => action.command?.includes('git add')))) {
         usesGitAdd = true;
@@ -187,23 +282,37 @@ export class StagedRules {
     }
   }
 
-  private toRule(pattern: string, value: unknown): StagedRule {
+  /** Rewrites a glob that has braces with a single value, and warns about it. */
+  private checkBraces(glob: string): string {
+    const fixed = fixBraces(glob);
+    if (fixed !== glob) {
+      this.warnings.push(
+        `⚠ Detected incorrect braces with only single value: \`${glob}\`. Reformatted as: \`${fixed}\`\n`,
+      );
+    }
+    return fixed;
+  }
+
+  private toRule({ value, passFiles, ...about }: RuleSource): StagedRule {
     if (containsFunction(value)) {
-      return { pattern, steps: [], dynamic: true };
+      return { ...about, steps: [], dynamic: true };
     }
     if (isTaskObject(value)) {
       this.tasks.push(value);
       return {
-        pattern,
+        ...about,
         steps: [[{ taskId: this.tasks.length - 1, title: value.title }]],
         dynamic: false,
       };
     }
     const entries: Array<unknown> = Array.isArray(value) ? value : [value];
     const steps = entries.map((entry) =>
-      (Array.isArray(entry) ? entry : [entry]).map((command) => ({ command: String(command) })),
+      (Array.isArray(entry) ? entry : [entry]).map((command) => ({
+        command: String(command),
+        appendFiles: passFiles,
+      })),
     );
-    return { pattern, steps, dynamic: false };
+    return { ...about, steps, dynamic: false };
   }
 
   /**
@@ -220,13 +329,13 @@ export class StagedRules {
   ): Promise<Array<Array<StagedAction>>> {
     let prepared: Array<Prepared>;
     try {
-      prepared = await prepare(this.values[index], [...files], maxArgLength);
+      prepared = await prepare(this.values[index], [...files], maxArgLength, this.passFiles[index]);
     } catch (error) {
       if (error instanceof StagedConfigError) {
         throw error;
       }
       throw new StagedConfigError(
-        `✖ The function for '${this.rules[index].pattern}' failed:\n\n${inspect(error)}`,
+        `✖ The function for '${this.rules[index].label}' failed:\n\n${inspect(error)}`,
       );
     }
     // Each top-level entry is a step: a single action, or an array that runs in parallel.
@@ -257,6 +366,7 @@ async function prepare(
   commands: unknown,
   files: Array<string>,
   maxArgLength: number,
+  passFiles: boolean,
   depth = 0,
 ): Promise<Array<Prepared>> {
   const isFunction = isCommandFunction(commands);
@@ -268,7 +378,7 @@ async function prepare(
   }
   if (Array.isArray(commands)) {
     const children = await Promise.all(
-      commands.map((command) => prepare(command, files, maxArgLength, depth + 1)),
+      commands.map((command) => prepare(command, files, maxArgLength, passFiles, depth + 1)),
     );
     return [children.flat()];
   }
@@ -276,7 +386,7 @@ async function prepare(
   const toAction = (command: unknown): Prepared =>
     Array.isArray(command)
       ? command.map(toAction)
-      : { command: String(command), appendFiles: !isFunction };
+      : { command: String(command), appendFiles: !isFunction && passFiles };
   const prepared = toAction(resolved);
   const fits = (entry: Prepared): boolean =>
     Array.isArray(entry) ? entry.every(fits) : (entry.command?.length ?? 0) <= maxArgLength;
@@ -285,8 +395,8 @@ async function prepare(
   }
   const middle = Math.ceil(files.length / 2);
   const halves = await Promise.all([
-    prepare(commands, files.slice(0, middle), maxArgLength, depth),
-    prepare(commands, files.slice(middle), maxArgLength, depth),
+    prepare(commands, files.slice(0, middle), maxArgLength, passFiles, depth),
+    prepare(commands, files.slice(middle), maxArgLength, passFiles, depth),
   ]);
   return halves.flat();
 }

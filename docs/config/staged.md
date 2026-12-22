@@ -30,3 +30,60 @@ export default defineConfig({
   },
 });
 ```
+
+## Named rules
+
+A rule can also be an object with `files`. Its key is then a name, and it says which command fixes files and which one only checks them:
+
+```ts [vite.config.ts]
+import { defineConfig } from 'vite-plus';
+
+export default defineConfig({
+  staged: {
+    check: {
+      files: ['*.{ts,tsx,json,md}', '!*.gen.ts'],
+      fix: 'vp check --fix',
+      check: 'vp check',
+    },
+    types: {
+      files: '*.{ts,tsx}',
+      check: 'tsc --noEmit',
+      passFiles: false,
+      inputs: ['src', 'tsconfig.json', 'pnpm-lock.yaml'],
+    },
+  },
+});
+```
+
+| Option      | Description                                                                                                                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `files`     | A glob or a list of globs, relative to the directory of the config, or to `--cwd`. A `!` at the start of an entry in a list excludes files. Required. |
+| `fix`       | A command that may change the matched files.                                                                                                          |
+| `check`     | A command that only reads files. A rule needs `fix`, `check`, or both.                                                                                |
+| `passFiles` | Whether commands get the names of the matched files as arguments (default: `true`).                                                                   |
+| `inputs`    | A glob or a list of globs for every file that decides the result of `check`. See [Skip checks that already passed](#skip-checks-that-already-passed). |
+
+`fix` and `check` accept everything that a rule without a name accepts: a command, a list of commands, a function, or a `{ title, task }` object. You can use both kinds of rules in one config.
+
+### Order
+
+Rules run in parallel, except where one changes what another one reads:
+
+- Rules with `fix` that match the same file take turns, in the order of the config.
+- A rule with `check` waits for every `fix` rule that matches one of its files or `inputs`. It therefore checks the content that you commit.
+
+### Check without fixing
+
+A normal run uses the `fix` command of a rule, or `check` if the rule has no `fix`. With `vp staged --check`, it is the other way around, and the run fails if a file changes. A rule that has only `fix` still runs it, and `vp staged` then undoes the change.
+
+### Skip checks that already passed
+
+`vp staged` skips a `check` with `inputs` when it already passed and none of the inputs have changed since then. It also compares the matched files, the command, the installed packages, and the environment variables `PATH`, `NODE_ENV`, `NODE_OPTIONS`, and `CI`. A `fix` command always runs.
+
+List everything that the command reads, such as its config and the lockfile. If you leave out a file, the check does not run again when that file changes.
+
+- An entry that matches a directory stands for everything in it.
+- An entry without a slash matches a name in every directory below the config. Write `./tsconfig.json` for one file, and `src/` for one directory.
+- An entry with a slash also selects files that Git ignores, such as `dist/**/*.d.ts`.
+
+If `vp staged` cannot tell which files an entry selects, it prints the reason and runs the check every time. This happens, for example, when an entry matches no file. To run every check, pass `--no-cache`.
