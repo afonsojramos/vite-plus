@@ -106,7 +106,6 @@
         "@vitest/utils",
         "@vitest/web-worker",
         "lightningcss",
-        "lint-staged",
         "oxfmt",
         "oxlint",
         "tsdown",
